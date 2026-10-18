@@ -20,7 +20,8 @@ normal Settings, lock screen and BiometricPrompt. Motion Sense is independent:
   implementation. The service keeps its `hsm` user and `hsm drmrpc` groups.
 - Matching v33 base, crypto and stagefright libraries, plus the tested Airbrush
   and Noronha service bindings.
-- Guarded shared-challenge completion and enrollment feature-translation fixes.
+- Guarded sensor registration, callback-before-user-activation, shared-challenge
+  completion and enrollment feature-translation fixes.
 - A platform-signed framework overlay that preserves other biometric sensors,
   plus the hardware feature permission, Face VINTF fragment and HAL policy.
 
@@ -59,8 +60,9 @@ python3 vendor/hecker/floral/faceid/tools/apply_framework_fixes.py --check
 python3 vendor/hecker/floral/faceid/tools/apply_framework_fixes.py --apply
 ```
 
-The apply command backs up the adapter under `out/face-framework-patches/` and
-is idempotent. It verifies the incoming feature builder before writing. Rerun
+The apply command backs up changed framework files under `out/face-framework-patches/`
+and is idempotent. It validates all three reviewed source files and the incoming
+feature builder before writing any framework source. Rerun
 it after syncing `frameworks/base`.
 
 Prepare the native namespace and the **active** biometric sensor array. The base
@@ -168,8 +170,8 @@ challenge and pose behavior and their regression harnesses.
 | --- | --- |
 | Source port on Coral / Infinity Android 17 | Enrollment, unlock and challenge-queue recovery confirmed on the phone |
 | Plugin inputs and setup | Native ABI/export/checksum checks and sensor-preservation tests in CI |
-| Framework fixes | Guarded-source tests and extracted Java challenge/pose regressions in CI |
-| Full ROM using this standalone package | Requires builder validation |
+| Framework fixes | Guarded-source tests and extracted Java registration/callback/challenge/pose regressions in CI |
+| Standalone plugin on Coral / PixelOS Android 17 | Enrollment and authentication confirmed on the phone on 18 October 2026 |
 | Flame and other Android 17 ROM forks | Integration targets; phone verification still required |
 
 The ROM's existing enrollment UI is retained. Stock Pixel's moving pose boxes

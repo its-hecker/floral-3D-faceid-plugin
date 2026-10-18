@@ -1,0 +1,14 @@
+--- a/services/core/java/com/android/server/biometrics/sensors/face/aidl/FaceProvider.java
++++ b/services/core/java/com/android/server/biometrics/sensors/face/aidl/FaceProvider.java
+@@ -259,8 +259,9 @@
+                             mContext.getOpPackageName());
+                 });
+         sensor.init(mLockoutResetDispatcher, this);
+-        final int userId = sensor.getLazySession().get() == null ? UserHandle.USER_NULL :
+-                sensor.getLazySession().get().getUserId();
++        // A new HIDL sensor has no active user yet. Connecting its lazy session here
++        // can post cleanup to FaceHandler before addSensor publishes the sensor.
++        final int userId = UserHandle.USER_NULL;
+         mFaceSensors.addSensor(sensorId, sensor, userId,
+                 new SynchronousUserSwitchObserver() {
+                     @Override

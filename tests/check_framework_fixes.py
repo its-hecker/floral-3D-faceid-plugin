@@ -9,11 +9,13 @@ import importlib.util
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 FACE_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(FACE_DIR / "tools"))
 spec = importlib.util.spec_from_file_location(
     "face_fixes", FACE_DIR / "tools/apply_framework_fixes.py")
 fixes = importlib.util.module_from_spec(spec)
@@ -26,9 +28,31 @@ REFERENCE_BLOBS = {
     "FaceRevokeChallengeClient.java": "0d6143a7d0f080eba9ddafed5cd973f93beb8960",
     "FaceEnrollClient.java": "e7b2d41024a455b5bae31b8437e53ff29dd06e9a",
     "AidlConversionUtils.java": "d149f5215a7a4d178abdbce13f6f870a69b46be0",
+    "FaceProvider.java": "a70664cfe76bd62159c989e46c9066aa88051b94",
+    "HidlToAidlSensorAdapter.java": "018974848fefccdaa4b1c748cf9987ba6ad8157c",
+    "SensorList.java": "1cff92fba31d7e5f2dc348167d80cf03b888759b",
+    "AidlSession.java": ("3d61f993b7d21128251414023f29d6368e4356a9",
+                         "ea22a93b42e01111b125489d1fcb20ca86208522"),
 }
 reference = None
 client_reference = None
+framework_reference = {}
+
+
+def stage_reference(root):
+    face = fixes.TARGET.parent.parent
+    locations = {
+        "FaceProvider.java": face / "aidl/FaceProvider.java",
+        "HidlToAidlSensorAdapter.java": face / "hidl/HidlToAidlSensorAdapter.java",
+        "SensorList.java": face.parent / "SensorList.java",
+        "AidlSession.java": face / "aidl/AidlSession.java",
+        "HidlToAidlSessionAdapter.java": fixes.TARGET,
+        "FaceEnrollClient.java": fixes.AIDL_CLIENT,
+    }
+    for name, relative in locations.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(framework_reference[name])
 
 
 def git_blob(content):
@@ -97,11 +121,10 @@ class PatchApplicationTests(unittest.TestCase):
     def test_check_apply_backup_permissions_and_repeat(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
+            stage_reference(root)
             target = root / fixes.TARGET
-            target.parent.mkdir(parents=True)
             target.write_bytes(reference)
             client = root / fixes.AIDL_CLIENT
-            client.parent.mkdir(parents=True)
             client.write_bytes(client_reference)
             target.chmod(0o640)
             self.assertEqual(fixes.apply(root), ("patch available", None))
@@ -116,22 +139,46 @@ class PatchApplicationTests(unittest.TestCase):
             first_mtime = target.stat().st_mtime_ns
             self.assertEqual(fixes.apply(root, write=True), ("already applied", None))
             self.assertEqual(target.stat().st_mtime_ns, first_mtime)
-            self.assertEqual(len(list(backup.parent.iterdir())), 1)
+            self.assertEqual(len(list(backup.parent.iterdir())), 3)
 
     def test_unknown_client_feature_builder_refuses_source_write(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
+            stage_reference(root)
             target = root / fixes.TARGET
-            target.parent.mkdir(parents=True)
             target.write_bytes(reference)
             client = root / fixes.AIDL_CLIENT
-            client.parent.mkdir(parents=True)
             client.write_bytes(client_reference.replace(b"shouldAddDiversePoses = true",
                                                         b"shouldAddDiversePoses = false", 1))
             with self.assertRaises(fixes.UnsupportedSource):
                 fixes.apply(root, write=True)
             self.assertEqual(target.read_bytes(), reference)
             self.assertFalse((root / "out").exists())
+
+    def test_unknown_startup_method_refuses_all_framework_writes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stage_reference(root)
+            callback = root / fixes.face_callback.SOURCE
+            original = fixes.face_callback.ORIGINAL_METHOD.encode()
+            changed = original.replace(b"this::getIBiometricsFace", b"this::unknownSupplier", 1)
+            callback.write_bytes(callback.read_bytes().replace(original, changed, 1))
+            originals = {path: path.read_bytes() for path in root.rglob("*.java")}
+            with self.assertRaisesRegex(ValueError, "Review"):
+                fixes.apply(root, write=True)
+            self.assertEqual({path: path.read_bytes() for path in originals}, originals)
+            self.assertFalse((root / "out").exists())
+
+    def test_existing_challenge_and_pose_fixes_survive_startup_upgrade(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stage_reference(root)
+            target = root / fixes.TARGET
+            target.write_bytes(fixes.transform(reference)[0])
+            before = target.stat().st_mtime_ns
+            self.assertEqual(fixes.apply(root, write=True)[0], "applied")
+            self.assertEqual(target.stat().st_mtime_ns, before)
+            self.assertEqual(fixes.apply(root), ("already applied", None))
 
     def test_unknown_source_cli_leaves_checkout_unchanged(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -160,6 +207,18 @@ class PatchApplicationTests(unittest.TestCase):
                 reference.decode().splitlines(keepends=True),
                 updated.decode().splitlines(keepends=True),
                 fromfile="a/" + path, tofile="b/" + path))
+            self.assertEqual((FACE_DIR / "patches" / name).read_text(), expected)
+
+    def test_review_startup_patches_match_actual_transformations(self):
+        for name, module, source_name in [
+            ("0003-face-register-sensor-before-hal-cleanup.patch", fixes.face_init, "FaceProvider.java"),
+            ("0004-face-register-callback-before-user-activation.patch", fixes.face_callback, "HidlToAidlSensorAdapter.java"),
+        ]:
+            before = framework_reference[source_name]
+            after = module.transform(before)
+            path = str(module.SOURCE.relative_to("frameworks/base"))
+            expected = "".join(difflib.unified_diff(before.decode().splitlines(keepends=True),
+                            after.decode().splitlines(keepends=True), fromfile="a/" + path, tofile="b/" + path))
             self.assertEqual((FACE_DIR / "patches" / name).read_text(), expected)
 
 
@@ -196,17 +255,19 @@ def run_java_template(name, markers):
         java = java.replace(marker, method)
     if "@@" in java:
         raise ValueError("Unexpanded Java template marker")
-    if not shutil.which("javac") or not shutil.which("java"):
+    if not shutil.which("java"):
         raise RuntimeError("Java is required for the regression harness (CI uses Temurin 17)")
+    compiler = ["javac"] if shutil.which("javac") else [
+        "java", "-m", "jdk.compiler/com.sun.tools.javac.Main"]
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / (name + ".java")
         path.write_text(java)
-        subprocess.run(["javac", "-d", folder, str(path)], check=True)
+        subprocess.run([*compiler, "-d", folder, str(path)], check=True)
         subprocess.run(["java", "-cp", folder, name], check=True)
 
 
 def main():
-    global reference, client_reference
+    global reference, client_reference, framework_reference
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference-dir", required=True, type=Path)
     parser.add_argument("--python-only", action="store_true",
@@ -215,16 +276,24 @@ def main():
     sources = {}
     for name, expected in REFERENCE_BLOBS.items():
         content = (args.reference_dir / name).read_bytes()
-        if git_blob(content) != expected:
+        accepted = expected if isinstance(expected, tuple) else (expected,)
+        if git_blob(content) not in accepted:
             raise ValueError(f"Reference Git blob mismatch: {name}")
         sources[name] = content
     reference = sources["HidlToAidlSessionAdapter.java"]
     client_reference = sources["FaceEnrollClient.java"]
+    framework_reference = sources
     tests = unittest.defaultTestLoader.loadTestsFromTestCase(PatchApplicationTests)
     if not unittest.TextTestRunner(verbosity=2).run(tests).wasSuccessful():
         return 1
     if not args.python_only:
         run_java(sources)
+        with tempfile.TemporaryDirectory(prefix="face-startup-reference-") as folder:
+            root = Path(folder)
+            stage_reference(root)
+            for check in ("check_face_init.py", "check_face_callback.py"):
+                subprocess.run([sys.executable, str(FACE_DIR / "tests" / check),
+                                "--rom-root", str(root)], check=True)
     print(f"PASS: pinned framework source {REFERENCE_COMMIT}; source application checks complete")
     return 0
 

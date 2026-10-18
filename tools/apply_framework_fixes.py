@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # The reference Java method is Copyright (C) 2023 The Android Open Source Project.
-"""Apply guarded HIDL Face challenge and enrollment pose compatibility fixes."""
+"""Apply guarded HIDL Face startup, callback, challenge and enrollment fixes."""
 
 import argparse
 import hashlib
@@ -10,6 +10,10 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import face_callback
+import face_init
 
 
 TARGET = Path("frameworks/base/services/core/java/com/android/server/biometrics/"
@@ -137,39 +141,59 @@ def validate_client(content):
 
 def apply(rom_root, write=False):
     target = rom_root / TARGET
+    if target.is_symlink() or not target.resolve().is_relative_to(rom_root.resolve()):
+        raise UnsupportedSource("Refusing a symlinked or external HIDL session adapter")
     original = target.read_bytes()
     updated, status = transform(original)
     validate_client((rom_root / AIDL_CLIENT).read_bytes())
-    if status == "already applied" or not write:
+    plans = [(target, original, updated)]
+    # Validate every reviewed method before writing any framework source.
+    for patch in (face_init, face_callback):
+        path = rom_root / patch.SOURCE
+        if path.is_symlink() or not path.resolve().is_relative_to(rom_root.resolve()):
+            raise UnsupportedSource("Refusing a symlinked or external Face source: " + str(path))
+        content = path.read_bytes()
+        plans.append((path, content, patch.transform(content)))
+    face_init.validate_contract(rom_root)
+    plans = [(path, before, after) for path, before, after in plans if before != after]
+    status = "patch available" if plans else "already applied"
+    if not plans or not write:
         return status, None
 
-    # Keep backups outside Java source globs, and name them by original content.
     backup_dir = rom_root / "out/face-framework-patches"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha256(original).hexdigest()
-    backup = backup_dir / f"HidlToAidlSessionAdapter.{digest}.java.original"
+    backups = []
+    staged = []
     try:
-        with backup.open("xb") as handle:
-            handle.write(original)
-    except FileExistsError:
-        if backup.read_bytes() != original:
-            raise UnsupportedSource("Existing backup has different content; no source changed.")
-
-    mode = stat.S_IMODE(target.stat().st_mode)
-    descriptor, temporary_name = tempfile.mkstemp(prefix=".face-fix-", dir=target.parent)
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(updated)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(temporary_name, mode)
-        if target.read_bytes() != original:
-            raise UnsupportedSource("Source changed during patch preparation; no source replaced.")
-        os.replace(temporary_name, target)
+        for path, before, after in plans:
+            digest = hashlib.sha256(before).hexdigest()
+            backup = backup_dir / f"{path.stem}.{digest}.java.original"
+            if backup.exists() and backup.read_bytes() != before:
+                raise UnsupportedSource("Existing backup has different content; no source changed.")
+            backups.append(backup)
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        for (path, before, after), backup in zip(plans, backups):
+            try:
+                with backup.open("xb") as handle:
+                    handle.write(before)
+            except FileExistsError:
+                if backup.read_bytes() != before:
+                    raise UnsupportedSource("Existing backup has different content; no source changed.")
+            with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".face-fix-", delete=False) as handle:
+                temporary = Path(handle.name)
+                staged.append((path, before, temporary))
+                handle.write(after)
+                handle.flush()
+                os.fsync(handle.fileno())
+            temporary.chmod(stat.S_IMODE(path.stat().st_mode))
+        for path, before, temporary in staged:
+            if path.read_bytes() != before:
+                raise UnsupportedSource("Source changed during patch preparation; no source replaced.")
+        for path, before, temporary in staged:
+            os.replace(temporary, path)
     finally:
-        if os.path.exists(temporary_name):
-            os.unlink(temporary_name)
-    return "applied", backup
+        for path, before, temporary in staged:
+            temporary.unlink(missing_ok=True)
+    return "applied", backups[0]
 
 
 def main():
@@ -182,7 +206,7 @@ def main():
     args = parser.parse_args()
     try:
         status, backup = apply(args.rom_root.resolve(), write=args.apply)
-    except (OSError, UnsupportedSource) as error:
+    except (OSError, ValueError) as error:
         print(f"Face framework fixes: {error}", file=sys.stderr)
         return 1
     print(f"Face framework fixes: {status}")

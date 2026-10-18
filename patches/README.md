@@ -1,8 +1,8 @@
 # Face HIDL framework compatibility
 
-The guarded apply script covers shared challenge completion and enrollment pose
-requirements. Both changes target the same adapter, and are reviewed as separate
-unified diffs. Each known method and the AIDL enrollment feature builder must match
+The guarded apply script covers HIDL sensor startup, callback registration, shared
+challenge completion and enrollment pose requirements. The four changes are
+reviewed as separate unified diffs. Each known method and the AIDL enrollment feature builder must match
 before any source is written. An existing challenge fix is kept while the pose
 fix is added.
 
@@ -101,7 +101,7 @@ Primary references:
 ## Validation
 
 `.github/workflows/check.yml` fetches the adapter and revoke client at
-the pinned reference commit and verifies four Git blob hashes. Ten Python
+the pinned reference commit and verifies eight Git blob hashes. Thirteen Python
 checks cover the guarded application, untouched bytes, repeated application,
 unknown source refusal, backup location, newline format, file permissions and
 preserving the already-applied challenge fix.
@@ -126,3 +126,24 @@ hardware token verification or actual captured pose coverage.
 After rebuilding and flashing, test repeated visits to Face Unlock settings,
 subsequent lock-screen authentication, and model removal/re-enrollment. Capture
 all logcat buffers if the scheduler stops completing requests again.
+
+
+## Sensor registration and callback ordering
+
+PixelOS Android 17 exposed two startup ordering problems. A lazy HAL connection
+could schedule cleanup before `FaceProvider` published its new sensor. Later,
+activating user 0 could reach the native HAL before it had a HIDL callback.
+
+The registration patch publishes a new sensor with `USER_NULL` and lets the
+existing user-switch observer initialize its active user after registration.
+The activation patch creates the current HIDL session, which registers the
+callback, before supplying the HAL to `FaceUpdateActiveUserClient`. Reconnect
+cleanup, hardware queries, challenge generation and switching user 0/10/0 are
+covered by extracted Java regression harnesses. Both original ordering failures
+are exercised as negative controls.
+
+The patcher checks all three source files before writing, preserves unrelated
+source and permissions, stores originals outside Java source globs, and accepts
+an already-patched checkout. The pinned Lineage reference shares the reviewed
+startup methods with PixelOS. Coral phone testing on 18 October 2026 recorded
+successful enrollment/authentication, zero HAL deaths and no pending operations.

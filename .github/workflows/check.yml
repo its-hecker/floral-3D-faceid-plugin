@@ -33,5 +33,9 @@ jobs:
           curl -fL --retry 3 "$FLORAL_REF/aidl/FaceRevokeChallengeClient.java" -o "$RUNNER_TEMP/face-reference/FaceRevokeChallengeClient.java"
           curl -fL --retry 3 "$FLORAL_REF/aidl/FaceEnrollClient.java" -o "$RUNNER_TEMP/face-reference/FaceEnrollClient.java"
           curl -fL --retry 3 "$FLORAL_REF/aidl/AidlConversionUtils.java" -o "$RUNNER_TEMP/face-reference/AidlConversionUtils.java"
-      - name: Execute guarded source and Java challenge/pose regressions
+          curl -fL --retry 3 "$FLORAL_REF/aidl/FaceProvider.java" -o "$RUNNER_TEMP/face-reference/FaceProvider.java"
+          curl -fL --retry 3 "$FLORAL_REF/hidl/HidlToAidlSensorAdapter.java" -o "$RUNNER_TEMP/face-reference/HidlToAidlSensorAdapter.java"
+          curl -fL --retry 3 "$FLORAL_REF/aidl/AidlSession.java" -o "$RUNNER_TEMP/face-reference/AidlSession.java"
+          curl -fL --retry 3 "${FLORAL_REF%/face}/SensorList.java" -o "$RUNNER_TEMP/face-reference/SensorList.java"
+      - name: Execute guarded source and Java startup/callback/challenge/pose regressions
         run: python3 tests/check_framework_fixes.py --reference-dir "$RUNNER_TEMP/face-reference"

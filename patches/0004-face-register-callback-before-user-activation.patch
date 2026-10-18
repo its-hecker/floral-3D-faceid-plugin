@@ -1,0 +1,15 @@
+--- a/services/core/java/com/android/server/biometrics/sensors/face/hidl/HidlToAidlSensorAdapter.java
++++ b/services/core/java/com/android/server/biometrics/sensors/face/hidl/HidlToAidlSensorAdapter.java
+@@ -253,7 +253,11 @@
+     }
+ 
+     private FaceUpdateActiveUserClient getFaceUpdateActiveUserClient(int userId) {
+-        return new FaceUpdateActiveUserClient(getContext(), this::getIBiometricsFace,
++        return new FaceUpdateActiveUserClient(getContext(), () -> {
++                    // Register the HIDL callback before the HAL activates a user.
++                    getSession();
++                    return getIBiometricsFace();
++                },
+                 mUserStartedCallback, userId, TAG, getSensorProperties().sensorId,
+                 BiometricLogger.ofUnknown(getContext(), getHandler()), getBiometricContext(),
+                 !getFaceUtilsInstance().getBiometricsForUser(getContext(), userId).isEmpty(),
