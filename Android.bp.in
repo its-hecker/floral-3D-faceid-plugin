@@ -357,6 +357,7 @@ cc_prebuilt_library_shared {
     name: "FloralFaceIDAutocalSolvers",
     owner: "google",
     stem: "libautocalsolvers",
+    overrides: ["libautocalsolvers"],
     target: {
         android_arm64: {
             srcs: [

@@ -82,7 +82,8 @@ class LibraryPackagingTests(unittest.TestCase):
                     "FloralFaceIDCalibrationProto": "libface-calibration-proto",
                     "FloralFaceIDEnrollmentProto": "libface-enroll-proto",
                     "FloralFaceIDAuthUtil": "libfaceauth-util",
-                    "FloralFaceIDAirbrushClient": "libairbrush-pixel"}
+                    "FloralFaceIDAirbrushClient": "libairbrush-pixel",
+                    "FloralFaceIDAutocalSolvers": "libautocalsolvers"}
         for name, replaced in expected.items():
             block = re.search(r'(?ms)^cc_prebuilt_library_shared\s*\{\s*name: "' + name + r'",.*?^\}', bp).group()
             self.assertIn('overrides: ["' + replaced + '"]', block)
